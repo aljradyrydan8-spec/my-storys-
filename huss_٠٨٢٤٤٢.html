@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <title>بقالة - نظام التسعير</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <script src="https://unpkg.com/html5-qrcode"></script>
+
+    <style>
+        :root { --primary: #2c3e50; --accent: #e74c3c; --success: #27ae60; --bg: #f4f7f6; }
+        body { font-family: 'Segoe UI', Tahoma, sans-serif; background: var(--bg); margin: 0; padding: 10px; color: #333; }
+        .header { text-align: center; background: var(--primary); color: white; padding: 15px; border-radius: 12px; margin-bottom: 15px; }
+        .card { background: #fff; padding: 15px; border-radius: 12px; margin-bottom: 15px; box-shadow: 0 4px 10px rgba(0,0,0,0.05); border: 1px solid #eee; }
+        h2, h3 { margin: 0 0 15px 0; font-size: 1.1rem; color: var(--primary); border-right: 4px solid var(--accent); padding-right: 10px; }
+        input, button, select { width: 100%; padding: 12px; margin: 8px 0; font-size: 16px; border-radius: 8px; border: 1px solid #ddd; box-sizing: border-box; }
+        button { border: none; cursor: pointer; font-weight: bold; transition: 0.3s; color: white; }
+        .btn-main { background: var(--primary); }
+        .btn-save { background: var(--success); }
+        .btn-settings { background: #7f8c8d; }
+        .hidden { display: none; }
+        .result-box { background: #fffceb; border: 2px dashed var(--accent); padding: 15px; border-radius: 10px; text-align: center; margin-top: 10px; }
+        .price-tag { font-size: 24px; color: var(--accent); font-weight: bold; }
+        #reader { width: 100%; border-radius: 10px; overflow: hidden; }
+        .footer { text-align: center; font-size: 12px; color: #7f8c8d; margin-top: 20px; padding: 10px; }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        th, td { border: 1px solid #eee; padding: 8px; text-align: center; }
+        th { background: var(--primary); color: white; }
+    </style>
+</head>
+<body>
+
+<div class="header">
+    <h1 style="margin:0; font-size: 1.5rem;">بقالة السلامي</h1>
+    <small>نظام فحص وتسعير الأصناف</small>
+</div>
+
+<div class="card">
+    <h3>📷 مسح الباركود</h3>
+    <div id="reader"></div>
+</div>
+
+<div class="card">
+    <h3>استعلام عن صنف</h3>
+    <input id="search_input" type="text" placeholder="امسح أو أدخل رقم الصنف">
+    <button class="btn-main" onclick="searchProduct()">بحث 🔍</button>
+    
+    <div id="display_area" class="hidden">
+        <div class="result-box">
+            <div id="res_name" style="font-size: 1.2rem; font-weight: bold;"></div>
+            <div class="price-tag" id="res_price"></div>
+            <div id="res_price_text" style="color: #555; font-style: italic;"></div>
+            <hr>
+            <div id="res_details" style="font-size: 0.9rem; color: #666;"></div>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <h3>⚙️ لوحة الإدارة</h3>
+    <div id="login_box">
+        <input id="pass_input" type="password" placeholder="كلمة المرور">
+        <button class="btn-main" onclick="checkLogin()">دخول</button>
+    </div>
+
+    <div id="admin_panel" class="hidden">
+        <button class="btn-settings" onclick="toggleSettings()">إعدادات النظام (تغيير الرمز)</button>
+        
+        <div id="settings_box" class="hidden" style="background: #f9f9f9; padding: 10px; border-radius: 8px; margin: 10px 0;">
+            <input id="new_pass" type="password" placeholder="كلمة المرور الجديدة">
+            <button class="btn-save" onclick="changePassword()">تحديث الرمز</button>
+        </div>
+
+        <hr>
+        <input id="p_id" placeholder="رقم الصنف (الباركود)">
+        <input id="p_name" placeholder="اسم الصنف">
+        <input id="p_unit" placeholder="الوحدة (كيس، حبة، كرتون...)">
+        <input id="p_pack" placeholder="العبوة (مثلاً: 24 حبة)">
+        <input id="p_price" type="number" placeholder="السعر رقمياً">
+        <input id="p_price_word" placeholder="السعر كتابة (مثلاً: مائة ريال)">
+        
+        <button class="btn-save" onclick="saveProduct()">حفظ الصنف ✅</button>
+        
+        <div style="overflow-x: auto; margin-top: 15px;">
+            <table id="items_table">
+                <thead>
+                    <tr>
+                        <th>الباركود</th>
+                        <th>الصنف</th>
+                        <th>السعر</th>
+                    </tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<div class="footer">
+    تطوير المهندس ريدان  &copy; 2026
+</div>
+
+<script>
+let db;
+let currentPass = localStorage.getItem("adminPass") || "1234";
+
+// قاعدة البيانات
+const req = indexedDB.open("BombGroceryDB", 1);
+req.onupgradeneeded = e => {
+    db = e.target.result;
+    db.createObjectStore("products", { keyPath: "id" });
+};
+req.onsuccess = e => { 
+    db = e.target.result; 
+    updateTable(); 
+};
+
+// تشغيل الكاميرا
+const scanner = new Html5QrcodeScanner("reader", { fps: 10, qrbox: 250 });
+scanner.render(code => {
+    document.getElementById('search_input').value = code;
+    document.getElementById('p_id').value = code;
+    searchProduct();
+});
+
+function searchProduct() {
+    const code = document.getElementById('search_input').value;
+    const tx = db.transaction("products", "readonly");
+    const store = tx.objectStore("products");
+    const get = store.get(code);
+
+    get.onsuccess = () => {
+        const res = get.result;
+        const area = document.getElementById('display_area');
+        if (res) {
+            area.classList.remove('hidden');
+            document.getElementById('res_name').innerText = res.name;
+            document.getElementById('res_price').innerText = res.price + " ريال";
+            document.getElementById('res_price_text').innerText = res.price_word;
+            document.getElementById('res_details').innerText = `الوحدة: ${res.unit} | العبوة: ${res.pack}`;
+            
+            // تعبئة تلقائية للمدير للتعديل
+            document.getElementById('p_name').value = res.name;
+            document.getElementById('p_unit').value = res.unit;
+            document.getElementById('p_pack').value = res.pack;
+            document.getElementById('p_price').value = res.price;
+            document.getElementById('p_price_word').value = res.price_word;
+        } else {
+            alert("الصنف غير مضاف!");
+        }
+    };
+}
+
+function checkLogin() {
+    if (document.getElementById('pass_input').value === currentPass) {
+        document.getElementById('admin_panel').classList.remove('hidden');
+        document.getElementById('login_box').classList.add('hidden');
+    } else { 
+        alert("رمز الدخول خطأ!"); 
+    }
+}
+
+function toggleSettings() {
+    document.getElementById('settings_box').classList.toggle('hidden');
+}
+
+function changePassword() {
+    const np = document.getElementById('new_pass').value;
+    if (np.length < 2) return alert("الرمز ضعيف");
+    localStorage.setItem("adminPass", np);
+    currentPass = np;
+    alert("تم تغيير كلمة المرور بنجاح");
+    toggleSettings();
+}
+
+function saveProduct() {
+    const item = {
+        id: document.getElementById('p_id').value,
+        name: document.getElementById('p_name').value,
+        unit: document.getElementById('p_unit').value,
+        pack: document.getElementById('p_pack').value,
+        price: document.getElementById('p_price').value,
+        price_word: document.getElementById('p_price_word').value
+    };
+
+    if (!item.id || !item.name) return alert("أدخل البيانات الأساسية");
+
+    const tx = db.transaction("products", "readwrite");
+    tx.objectStore("products").put(item);
+    tx.oncomplete = () => {
+        alert("تم الحفظ");
+        updateTable();
+    };
+}
+
+function updateTable() {
+    const tbody = document.querySelector("#items_table tbody");
+    tbody.innerHTML = "";
+    db.transaction("products").objectStore("products").openCursor().onsuccess = e => {
+        const cursor = e.target.result;
+        if (cursor) {
+            tbody.innerHTML += `<tr><td>${cursor.value.id}</td><td>${cursor.value.name}</td><td>${cursor.value.price}</td></tr>`;
+            cursor.continue();
+        }
+    };
+}
+</script>
+</body>
+</html>
